@@ -8,6 +8,7 @@ import (
 	"github.com/hashemiw/BazarakBackend/internal/config"
 	"github.com/hashemiw/BazarakBackend/internal/database"
 	"github.com/hashemiw/BazarakBackend/internal/routes"
+	"github.com/hashemiw/BazarakBackend/internal/webui"
 
 	"github.com/gin-gonic/gin"
 )
@@ -31,6 +32,7 @@ func main() {
 	})
 
 	routes.Register(r, db, cfg)
+	webui.Register(r)
 
 	log.Printf("🚀 Server running on port %s", cfg.Port)
 	server := &http.Server{Addr: ":" + cfg.Port, Handler: r, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
