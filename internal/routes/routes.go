@@ -58,6 +58,7 @@ func Register(r *gin.Engine, db *gorm.DB, cfg *config.Config) {
 		api.GET("/lessons/:id/quiz", learningHandler.Quiz)
 		api.POST("/lessons/:id/attempts", learningHandler.Submit)
 		api.GET("/progress", learningHandler.Progress)
+		api.GET("/motivation", learningHandler.Motivation)
 		api.GET("/attempts", learningHandler.Attempts)
 		content := api.Group("/admin")
 		content.Use(middleware.RequireRole(db, models.RoleAdmin, models.RoleEditor))

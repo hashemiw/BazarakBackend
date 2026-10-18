@@ -25,6 +25,7 @@ Save the newly returned refresh token atomically. Sessions expire **seven days a
 | GET | `/api/lessons/:id/quiz` | `{lesson_id, revision, pass_percent, questions: [{id,lesson_id,prompt,options,position}]}`; no answer key or explanations |
 | POST | `/api/lessons/:id/attempts` | Submit all answers; returns `{attempt: {id,lesson_id,revision,score,passed,feedback,created_at}}` |
 | GET | `/api/progress` | Current user's `{progress: [{lesson_id,best_score,completed_at,updated_at}]}` |
+| GET | `/api/motivation` | Derived from real progress, no extra storage: `{xp,level,level_xp,level_target,completed,streak,today_done,days:[{date,active}],badges:[{id,title,description,earned}],review_lesson_id,review_title}`. 50 XP per distinct completed lesson (replays add none), a level per 150 XP, activity days are passed attempts in Asia/Tehran; absence never removes XP or earned badges. `review_lesson_id` rotates daily over completed lessons (0 when none). |
 | GET | `/api/attempts?page=1` | Current user's history, newest first; 20 rows per page |
 
 Lesson cards contain `id, title, summary, position, minutes, revision, unlocked, completed, best_score`. Locked content is not returned. Completion is scoped to the authenticated user, never a user ID from request input. No enrollment call is needed; learners can begin the first published lesson in any independent track.

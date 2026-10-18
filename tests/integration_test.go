@@ -197,6 +197,13 @@ func TestLearningAPI(t *testing.T) {
 	if count != 1 {
 		t.Fatal("duplicate concurrent attempt")
 	}
+	// XP comes from distinct completions only; passing a review again adds activity, not XP.
+	must(200, "POST", path(first, "/attempts"), token, answers("review-pass", 1, qid, 1))
+	motivation := must(200, "GET", "/api/motivation", token, nil)
+	if motivation["xp"].(float64) != 100 || motivation["completed"].(float64) != 2 || !motivation["today_done"].(bool) || motivation["review_lesson_id"].(float64) == 0 {
+		t.Fatal("unexpected motivation", motivation)
+	}
+	must(401, "GET", "/api/motivation", "", nil)
 	must(200, "GET", path(cross, ""), token, nil)
 	// Another learner has independent progress and cannot inherit unlocks.
 	other := signup("other@example.com")
@@ -205,6 +212,9 @@ func TestLearningAPI(t *testing.T) {
 	rows := must(200, "GET", "/api/progress", otherToken, nil)["progress"].([]interface{})
 	if len(rows) != 0 {
 		t.Fatal("progress leak")
+	}
+	if fresh := must(200, "GET", "/api/motivation", otherToken, nil); fresh["xp"].(float64) != 0 || fresh["review_lesson_id"].(float64) != 0 {
+		t.Fatal("motivation leak", fresh)
 	}
 	// Published-content edits are versioned, stale submissions and cycles are rejected.
 	edit := lessonBody(m1, true, nil)
