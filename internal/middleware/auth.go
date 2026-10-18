@@ -1,49 +1,38 @@
 package middleware
 
 import (
+	"github.com/gin-gonic/gin"
+	"github.com/hashemiw/BazarakBackend/internal/models"
+	"github.com/hashemiw/BazarakBackend/pkg/auth"
+	"gorm.io/gorm"
 	"net/http"
 	"strings"
-
-	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
+	"time"
 )
 
-// Auth verifies the Authorization: Bearer <token> header and sets "user_id" in context
-func Auth(secret string) gin.HandlerFunc {
+func Auth(secret string, db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		h := c.GetHeader("Authorization")
-		if h == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
+		parts := strings.Fields(c.GetHeader("Authorization"))
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "bearer token required"})
 			return
 		}
-
-		tokenStr := strings.TrimPrefix(h, "Bearer ")
-		if tokenStr == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Token required"})
+		claims, err := auth.ValidateToken(parts[1], secret, "access")
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			return
 		}
-
-		token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-			return []byte(secret), nil
-		})
-		if err != nil || !token.Valid {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+		var count int64
+		if err = db.Model(&models.Session{}).Where("id = ? AND user_id = ? AND expires_at > ?", claims.SessionID, claims.UserID, time.Now()).Count(&count).Error; err != nil {
+			c.AbortWithStatusJSON(503, gin.H{"error": "authentication unavailable"})
 			return
 		}
-
-		claims, ok := token.Claims.(jwt.MapClaims)
-		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
+		if count != 1 {
+			c.AbortWithStatusJSON(401, gin.H{"error": "session expired or revoked"})
 			return
 		}
-
-		if tokenType, ok := claims["type"].(string); ok && tokenType != "access" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token type"})
-			return
-		}
-
-		userID := uint(claims["user_id"].(float64))
-		c.Set("user_id", userID)
+		c.Set("user_id", claims.UserID)
+		c.Set("session_id", claims.SessionID)
 		c.Next()
 	}
 }

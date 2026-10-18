@@ -1,62 +1,68 @@
 package auth
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
-var (
-	ErrExpiredToken = errors.New("token has expired")
-	ErrInvalidToken = errors.New("token is invalid")
-)
+const AccessTTL = 15 * time.Minute
+const RefreshTTL = 7 * 24 * time.Hour
 
-// GenerateTokens creates a short-lived access token and a longer-lived refresh token
-func GenerateTokens(userID uint, secret string) (string, string, error) {
-	accessClaims := jwt.MapClaims{
-		"user_id": userID,
-		"exp":     time.Now().Add(15 * time.Minute).Unix(),
-		"type":    "access",
-	}
-	accessToken := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
-	accessTokenString, err := accessToken.SignedString([]byte(secret))
-	if err != nil {
-		return "", "", err
-	}
+var ErrInvalidToken = errors.New("invalid token")
 
-	refreshClaims := jwt.MapClaims{
-		"user_id": userID,
-		"exp":     time.Now().Add(24 * time.Hour * 7).Unix(), // 7 days
-		"type":    "refresh",
-	}
-	refreshToken := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
-	refreshTokenString, err := refreshToken.SignedString([]byte(secret))
-	if err != nil {
-		return "", "", err
-	}
-
-	return accessTokenString, refreshTokenString, nil
+type Claims struct {
+	UserID    uint   `json:"user_id"`
+	SessionID string `json:"sid"`
+	Type      string `json:"type"`
+	jwt.RegisteredClaims
 }
 
-// ValidateToken parses a token and returns the user ID encoded in it
-func ValidateToken(tokenString string, secret string) (uint, error) {
-	token, err := jwt.Parse(tokenString, func(t *jwt.Token) (interface{}, error) {
-		return []byte(secret), nil
-	})
+func NewID() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+func HashToken(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+func GenerateTokens(userID uint, sessionID, secret string) (string, string, error) {
+	makeToken := func(kind string, ttl time.Duration) (string, error) {
+		id, err := NewID()
+		if err != nil {
+			return "", err
+		}
+		now := time.Now()
+		c := Claims{UserID: userID, SessionID: sessionID, Type: kind, RegisteredClaims: jwt.RegisteredClaims{
+			Issuer: "bazarak", Subject: strconv.FormatUint(uint64(userID), 10), ID: id,
+			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		}}
+		return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
+	}
+	access, err := makeToken("access", AccessTTL)
 	if err != nil {
-		return 0, err
+		return "", "", err
 	}
-
-	if !token.Valid {
-		return 0, ErrInvalidToken
+	refresh, err := makeToken("refresh", RefreshTTL)
+	return access, refresh, err
+}
+func ValidateToken(raw, secret, kind string) (*Claims, error) {
+	c := new(Claims)
+	t, err := jwt.ParseWithClaims(raw, c, func(t *jwt.Token) (interface{}, error) { return []byte(secret), nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithIssuer("bazarak"))
+	if err != nil {
+		return nil, err
 	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return 0, ErrInvalidToken
+	if !t.Valid || c.Type != kind || c.UserID == 0 || c.SessionID == "" || c.ID == "" || c.Subject != fmt.Sprint(c.UserID) {
+		return nil, ErrInvalidToken
 	}
-
-	userID := uint(claims["user_id"].(float64))
-	return userID, nil
+	return c, nil
 }

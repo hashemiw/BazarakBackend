@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -30,4 +32,17 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func (c *Config) Validate() error {
+	if c.DBUrl == "" {
+		return fmt.Errorf("DB_URL is required")
+	}
+	if len(c.JWTSecret) < 32 || strings.Contains(c.JWTSecret, "change-this") {
+		return fmt.Errorf("JWT_SECRET must be a unique secret of at least 32 bytes")
+	}
+	if c.FrontendURL == "" || c.FrontendURL == "*" {
+		return fmt.Errorf("FRONTEND_URL must be an explicit origin")
+	}
+	return nil
 }

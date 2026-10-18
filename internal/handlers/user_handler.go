@@ -1,79 +1,79 @@
 package handlers
 
 import (
-	"net/http"
-
+	"errors"
+	"github.com/gin-gonic/gin"
 	"github.com/hashemiw/BazarakBackend/internal/models"
 	"github.com/hashemiw/BazarakBackend/pkg/utils"
-
-	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"strings"
 )
 
-type UserHandler struct {
-	DB *gorm.DB
-}
+type UserHandler struct{ DB *gorm.DB }
 
 func (h *UserHandler) GetProfile(c *gin.Context) {
-	userID := c.MustGet("user_id").(uint)
-
-	var user models.User
-	if err := h.DB.First(&user, userID).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	var u models.User
+	if h.DB.First(&u, c.MustGet("user_id")).Error != nil {
+		c.JSON(404, gin.H{"error": "user not found"})
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{"user": user})
+	c.JSON(200, gin.H{"user": u})
 }
-
 func (h *UserHandler) UpdateProfile(c *gin.Context) {
-	userID := c.MustGet("user_id").(uint)
-
 	var req struct {
-		Name     string `json:"name"`
-		Position string `json:"position"`
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Name            string `json:"name" binding:"max=120"`
+		Position        string `json:"position" binding:"max=200"`
+		Email           string `json:"email" binding:"omitempty,email,max=254"`
+		Password        string `json:"password" binding:"omitempty,min=8,max=72"`
+		CurrentPassword string `json:"current_password"`
 	}
-
-	if err := c.BindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	if c.ShouldBindJSON(&req) != nil || len(req.Password) > 72 {
+		c.JSON(400, gin.H{"error": "invalid profile fields"})
 		return
 	}
-
+	denied := errors.New("current password required")
 	var user models.User
-	if err := h.DB.First(&user, userID).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, c.MustGet("user_id")).Error; err != nil {
+			return err
+		}
+		if req.Password != "" || (req.Email != "" && req.Email != user.Email) {
+			if !utils.CheckPassword(user.Password, req.CurrentPassword) {
+				return denied
+			}
+		}
+		if strings.TrimSpace(req.Name) != "" {
+			user.Name = strings.TrimSpace(req.Name)
+		}
+		if req.Position != "" {
+			user.Position = req.Position
+		}
+		if req.Email != "" {
+			user.Email = strings.ToLower(strings.TrimSpace(req.Email))
+		}
+		if req.Password != "" {
+			hash, err := utils.HashPassword(req.Password)
+			if err != nil {
+				return err
+			}
+			user.Password = hash
+			if err = tx.Where("user_id = ?", user.ID).Delete(&models.Session{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Save(&user).Error
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, denied):
+			c.JSON(403, gin.H{"error": denied.Error()})
+		case errors.Is(err, gorm.ErrDuplicatedKey):
+			c.JSON(409, gin.H{"error": "email already registered"})
+		default:
+			c.JSON(500, gin.H{"error": "profile update failed"})
+		}
 		return
 	}
-
-	if req.Name != "" {
-		user.Name = req.Name
-	}
-	if req.Position != "" {
-		user.Position = req.Position
-	}
-	if req.Email != "" && req.Email != user.Email {
-		var existing models.User
-		if h.DB.Where("email = ? AND id != ?", req.Email, userID).First(&existing).Error == nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "email already in use"})
-			return
-		}
-		user.Email = req.Email
-	}
-	if req.Password != "" {
-		hash, err := utils.HashPassword(req.Password)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
-			return
-		}
-		user.Password = hash
-	}
-
-	if err := h.DB.Save(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update profile"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"status": "updated", "user": user})
+	c.JSON(200, gin.H{"user": user, "reauthenticate": req.Password != ""})
 }

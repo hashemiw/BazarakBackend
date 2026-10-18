@@ -1,0 +1,32 @@
+name: pelleh-backend
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pelleh
+      POSTGRES_USER: pelleh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pelleh -d pelleh"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: "host=db user=pelleh password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD} dbname=pelleh port=5432 sslmode=disable"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      PORT: "8080"
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      GIN_MODE: release
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+volumes:
+  postgres_data:

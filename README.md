@@ -1,125 +1,71 @@
-# BazarakBackend
+# BazarakBackend — زیرساخت آموزشی پله
 
-A minimal Go + Gin + GORM + PostgreSQL backend for Bazarak: authentication,
-job posts, and applications.
+Go + Gin + GORM + PostgreSQL. سه مسیر مستقل **اقتصاد**، **سرمایه‌گذاری** و **بازارهای مالی و معامله‌گری**، همراه با ورود کاربر، مدیریت محتوای آموزشی، آزمون و پیشرفت سمت سرور.
 
-## Project structure
+## اجرای محلی با Docker
 
-```
-BazarakBackend/
-├── cmd/api/main.go              # entry point
-├── internal/
-│   ├── config/                  # env config loading
-│   ├── database/                # DB connection + auto-migration
-│   ├── handlers/                 # HTTP handlers (auth, jobs, profile)
-│   ├── middleware/               # JWT auth + role guard
-│   ├── models/                   # GORM models
-│   └── routes/                   # route registration + CORS
-├── pkg/
-│   ├── auth/                     # JWT generate/validate
-│   └── utils/                    # password hashing
-├── .env.example
-└── go.mod
-```
-
-## Setup
-
-### 1. Create the database
-
-```bash
-psql postgres
-```
-```sql
-CREATE USER bazarak_user WITH PASSWORD 'bazarak_pass';
-CREATE DATABASE bazarak_db OWNER bazarak_user;
-GRANT ALL PRIVILEGES ON DATABASE bazarak_db TO bazarak_user;
-```
-
-### 2. Configure environment variables
-
-```bash
+```sh
 cp .env.example .env
+# دو مقدار POSTGRES_PASSWORD و JWT_SECRET را با مقادیر مستقل خروجی دستور زیر جایگزین کنید:
+openssl rand -hex 32
+# در صورت اجرای Go خارج از Docker، رمز DB_URL را هم هماهنگ کنید.
+docker compose up -d --build
+curl http://localhost:8080/readyz
 ```
 
-Edit `.env` and set `DB_URL`, `JWT_SECRET`, etc. The app loads `.env`
-automatically on startup (no need to `export` manually).
+فایل `.env` را کامیت نکنید. API و PostgreSQL فقط روی loopback سیستم منتشر می‌شوند. در `.env` می‌توان `PORT` و `POSTGRES_PORT` را عوض کرد. دیتابیس در volume پایدار ذخیره می‌شود؛ `docker compose down` داده‌ها را حفظ می‌کند. `down -v` داده‌ها را حذف می‌کند.
 
-### 3. Install dependencies
+اجرای مستقیم با Go:
 
-```bash
-go mod tidy
-```
-
-### 4. Run the server
-
-```bash
+```sh
+go mod download
 go run ./cmd/api
 ```
 
-Tables are created automatically on startup (`AutoMigrate`). You should see:
+در شروع، migration افزایشی و قابل اجرای مجدد انجام می‌شود و فقط سه مسیر اصلی ساخته می‌شوند؛ درس ساختگی یا محتوای مالی تأییدنشده منتشر نمی‌شود. ابتدا فصل و درس‌ها را از API مدیریت ایجاد کنید.
+
+## امکانات
+
+- ساختار مسیر ← فصل ← درس ← سؤال چندگزینه‌ای؛ انتشار پیش‌نویس توسط editor/admin.
+- پیشرفت مستقل در سه مسیر، همراه با امکان پیش‌نیاز بین مسیرها.
+- باز شدن درس پس از قبولی تمام درس‌های منتشرشدهٔ قبلی در مسیر و پیش‌نیازهای صریح.
+- نمره‌دهی فقط در سرور؛ پاسخ صحیح در API دریافت آزمون ارسال نمی‌شود.
+- ثبت تلاش‌ها، بازخورد هر سؤال، بهترین نمره و زمان تکمیل؛ قبولی قبلی با تلاش ناموفق بعدی حذف نمی‌شود.
+- درخواست تکراری با `request_id` یکسان نتیجهٔ قبلی را برمی‌گرداند؛ درخواست هم‌زمان امتیاز/رکورد تکراری ایجاد نمی‌کند.
+- نسخه‌بندی محتوا (`revision`): پاسخ آزمون یا ویرایشِ مبتنی بر نسخهٔ قدیمی با 409 رد می‌شود.
+- نشست جدا برای هر ورود، access token پانزده‌دقیقه‌ای و نشست حداکثر هفت‌روزه. refresh token یک‌بارمصرف می‌چرخد و فقط هش آن در DB ذخیره می‌شود.
+- خروج از نشست، لغو تمام نشست‌ها پس از تغییر رمز، محدودیت درخواست احراز هویت و سقف بدنهٔ یک مگابایت.
+
+## نقش‌ها و مدیریت محتوا
+
+ثبت‌نام عمومی بدون role، کاربر `student` می‌سازد. `admin` و `editor` از ثبت‌نام عمومی قابل انتخاب نیستند. پس از ساخت حساب، اپراتور می‌تواند نقش را ارتقا دهد:
+
+```sh
+docker compose exec api admin -email you@example.com -role editor
+# یا با Go و متغیرهای اتصال دیتابیس:
+go run ./cmd/admin -email you@example.com -role editor
 ```
-🚀 Server running on port 8080
+
+پنل گرافیکی مدیریت هنوز وجود ندارد؛ API آن آماده است. مراحل تولید و انتشار محتوا در [قرارداد API](docs/learning-api.md) آمده‌اند.
+
+## تست و CI
+
+```sh
+go test ./...
+# برای اجرای تست یکپارچهٔ واقعی، یک PostgreSQL آزمایشی معرفی کنید:
+TEST_DATABASE_URL='postgres://USER:PASSWORD@localhost:5432/TEST_DB?sslmode=disable' go test -race ./...
+go vet ./...
 ```
 
-## API
+بدون `TEST_DATABASE_URL` فقط تست یکپارچه skip می‌شود. تست یکپارچه یک schema موقت جدا می‌سازد و پس از اجرا پاک می‌کند؛ حساب DB باید اجازهٔ ساخت schema داشته باشد. CI با PostgreSQL 17 تست واحد، یکپارچه و race detector را اجرا می‌کند.
 
-All `/api/*` routes (except `GET /api/jobs` and `GET /api/jobs/:id`) require:
-```
-Authorization: Bearer <access_token>
-```
+## سازگاری و استقرار
 
-### Auth
-
-| Method | Path            | Body                                                              | Notes |
-|--------|-----------------|--------------------------------------------------------------------|-------|
-| POST   | `/auth/signup`  | `{ email, password, name, position, role }`                       | `role` is `"candidate"` (default) or `"employer"`. Returns `access_token`, `refresh_token`, `user`. |
-| POST   | `/auth/login`   | `{ email, password }`                                              | Returns `access_token`, `refresh_token`, `user`. |
-| POST   | `/auth/refresh` | `{ refresh_token }`                                                | Returns new token pair. |
-
-### Profile
-
-| Method | Path           | Body                                              |
-|--------|----------------|---------------------------------------------------|
-| GET    | `/api/profile` | —                                                   |
-| PATCH  | `/api/profile` | `{ name, position, email, password }` (all optional) |
-
-### Jobs (public)
-
-| Method | Path             | Query params                  |
-|--------|------------------|--------------------------------|
-| GET    | `/api/jobs`      | `q`, `location`, `type`        |
-| GET    | `/api/jobs/:id`  | —                               |
-
-### Jobs (authenticated)
-
-| Method | Path                                  | Role required     | Body |
-|--------|---------------------------------------|--------------------|------|
-| POST   | `/api/jobs`                            | employer or admin | `{ title, description, salary, skills: [string], location, type }` |
-| GET    | `/api/my-jobs`                         | employer or admin | — (job posts created by current user) |
-| POST   | `/api/jobs/:id/apply`                  | any user           | `{ resume_url, cover_letter }` |
-| GET    | `/api/my-applications`                 | any user           | — (applications submitted by current user) |
-| GET    | `/api/jobs/:id/applications`           | job owner or admin | — (applicants for that job) |
-| PUT    | `/api/jobs/applications/:app_id/status`| job owner or admin | `{ status }` — one of `pending, viewed, shortlisted, rejected, hired` |
-
-## Frontend compatibility notes
-
-This backend matches the endpoints your existing `JobBoard.jsx` / `CreateJobForm.jsx`
-already call (`GET/POST /api/jobs`, `POST /api/jobs/:id/apply`, `GET /api/my-applications`).
-
-Two small things to update on the frontend side:
-
-1. **Signup needs a `role`.** Only users with `role: "employer"` (or `"admin"`)
-   can create job posts (`POST /api/jobs` now enforces this server-side).
-   Add a role choice to your signup form — e.g. a toggle "I'm hiring" vs
-   "I'm looking for a job" — and send `role: "employer"` or `role: "candidate"`.
-
-2. **Store the role directly from the login/signup response.** Both endpoints
-   now return a `user` object including `role`, so you can do:
-   ```js
-   localStorage.setItem('user_role', res.data.user.role);
-   ```
-   instead of making a separate `/api/profile` request after login.
-
-3. **Application status update path changed slightly** — it's now
-   `PUT /api/jobs/applications/:app_id/status` (not nested under `/jobs/:id/...`),
-   since the application ID alone is enough to identify it.
+- API و جدول‌های استخدام بازارک حفظ شده‌اند؛ [قرارداد قبلی](docs/legacy-job-api.md) مرجع endpoints استخدام است. قرارداد احراز هویت جدید در این README و سند API معتبر است.
+- توکن‌های قبل از این تغییر نامعتبر می‌شوند؛ کاربران موجود باید دوباره وارد شوند. ایمیل‌ها با unique index بدون حساسیت به حروف بررسی می‌شوند؛ اگر دادهٔ قدیمی ایمیل تکراری با تفاوت حروف دارد، پیش از migration آن را اصلاح کنید. migration به جای حذف داده خطا می‌دهد.
+- حداقل رمز ثبت‌نام/تغییر رمز ۸ کاراکتر و حداکثر ۷۲ بایت است. تغییر ایمیل یا رمز نیازمند `current_password` است. تغییر رمز تمام نشست‌ها از جمله نشست جاری را لغو می‌کند.
+- `users.refresh_token` صرفاً ستون قدیمی است و migration مقدار آن را خالی می‌کند؛ نشست‌های جدید از جدول `sessions` استفاده می‌کنند.
+- قبل از اعمال روی دیتابیس واقعی، پشتیبان بگیرید. migrationها اکنون additive و مبتنی بر GORM هستند؛ برای تغییرات مخرب آینده migration نسخه‌دار و مستقل لازم است.
+- در محیط واقعی TLS، مدیریت secret، پشتیبان‌گیری DB و تنظیم origin فرانت ضروری‌اند. `FRONTEND_URL` باید دقیقاً origin مجاز باشد. محدودکنندهٔ فعلی در حافظهٔ هر پردازش است؛ در چند replica باید محدودکنندهٔ مشترک در gateway قرار گیرد. proxy headers به صورت پیش‌فرض قابل اعتماد نیستند؛ فقط IP پروکسی شناخته‌شده را در پیکربندی برنامه مجاز کنید.
+- این پروژه یک سرور Go است و به میزبان پشتیبان Go/container نیاز دارد؛ اتصال فرانت فعلی به این API مرحلهٔ بعدی است. در این تغییر استقرار عمومی یا اتصال به صرافی انجام نشده است.
+- بازیابی رمز، تأیید ایمیل، پرداخت، شبیه‌ساز ترید و رابط مدیریت در محدودهٔ این نسخه نیستند.
